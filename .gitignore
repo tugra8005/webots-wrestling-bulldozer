@@ -1,0 +1,7 @@
+.vscode
+*.pyc
+.flake8
+.webots/
+.venv/
+.refs/
+runs/

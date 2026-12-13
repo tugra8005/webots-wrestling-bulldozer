@@ -1,0 +1,8 @@
+{
+  "name": "Bulldozer",
+  "description": "Charges the opponent, pushes it off the ring, stops at the edge using the bottom camera, gets up after falls and patrols for coverage.",
+  "team": ["Alparslan Tugra SAHIN"],
+  "organization": "",
+  "country": "TR",
+  "programming": "Python"
+}
