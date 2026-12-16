@@ -5,3 +5,4 @@
 .venv/
 .refs/
 runs/
+checkpoints/

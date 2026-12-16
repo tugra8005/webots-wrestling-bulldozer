@@ -1,12 +1,19 @@
 """Bulldozer: a wrestling controller for the Webots Humanoid Robot Wrestling Competition.
 
+Decisions are made by a fine-tuned language model (brain.py, TinyStories-8M): four times a
+second the robot's situation is written as a short text (policy.render) and the model picks
+one of attack / retreat / center / search / patrol. Code does the rest: the cameras, steering,
+the walking gait, getting up after a fall, and a safety check that overrides a model choice
+which would walk the robot off the ring. Without a trained model (or with
+WRESTLER_DECIDER=rules) the hand-written rule the model was trained on decides instead.
+
 Plan for a game:
   1. Walk straight at the opponent, steering with the top camera (it is tracked by the
      colour of its plastic parts: blue if we are red, red if we are blue).
   2. Walk through it to push it over or off the ring.
   3. Never follow it off: the bottom camera measures how much mat is left in front of the
      feet, and when the edge is close the robot backs off and turns back to the centre.
-  4. If it falls, it gets up (FallDetection from the template utils).
+  4. If it falls, it gets up (getup.py).
   5. When the opponent cannot be seen for a while, patrol the ring to raise our coverage,
      which decides the game if nobody is knocked out within 3 minutes.
 
@@ -18,12 +25,18 @@ import math
 import os
 import sys
 
-from controller import Robot
+# one BLAS thread: the language model's small matrix products run 4x faster than with the default
+# thread pool, and the simulation keeps the other cores (must be set before NumPy is imported)
+os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
+
+from controller import Robot  # noqa: E402
 
 sys.path.append('..')
 from utils.camera import Camera  # noqa: E402
 from utils.gait_manager import GaitManager  # noqa: E402
 
+import brain  # noqa: E402
+import policy  # noqa: E402
 import vision  # noqa: E402
 from getup import GetUp  # noqa: E402
 
@@ -39,9 +52,8 @@ EDGE_STOP = 0.16               # mat fraction ahead below which we stop (~0.35 m
 EDGE_STOP_PUSHING = 0.07       # while pushing, keep going until ~0.27 m from the edge
 PUSH_LOOKAHEAD = 0.3           # m: while pushing, the opponent hides the edge, so odometry checks this far ahead
 RING_HALF = 0.95               # m, half the side of the ring (mat 0.96, stripe to 1.0)
-RETREAT_TIME = 1.6             # s of walking backwards after reaching the edge
 CLOSE_SONAR = 0.45             # m, opponent in contact range
-LOST_BEFORE_PATROL = 6.0       # s without seeing the opponent before patrolling
+DECIDER = os.environ.get('WRESTLER_DECIDER', 'llm')  # 'llm' or 'rules'
 ARMS_FORWARD = os.environ.get('WRESTLER_ARMS', 'down') == 'forward'  # arms down was the tested setting
 # shoulder pitch 0 is arms straight ahead, +1.57 is arms down; roll keeps them clear of the body
 ARM_POSE = {'LShoulderPitch': 0.35, 'RShoulderPitch': 0.35, 'LShoulderRoll': 0.15, 'RShoulderRoll': -0.15,
@@ -72,7 +84,7 @@ class Wrestler(Robot):
 
         # dead-reckoned pose in a frame where we start at (-0.88, 0) facing +x (towards the opponent)
         self.x, self.y, self.yaw = -0.88, 0.0, 0.0
-        self.state = 'charge'
+        self.state = 'attack'
         self.state_since = 0.0
         self.last_seen = -100.0
         self.last_side = 1.0      # +1: opponent last seen on the left, -1: on the right
@@ -81,6 +93,9 @@ class Wrestler(Robot):
         self.command = (0.0, False)  # (bearing, backwards), re-sent to the gait at every step
         self.last_time = 0.0
         self.last_print = -1.0
+        self.brain = brain.Brain() if DECIDER == 'llm' and brain.available() else None
+        self.decisions = self.overrides = 0
+        self.log(f'decider: {"language model" if self.brain else "rules"}')
 
     # ---------------------------------------------------------------- helpers
     def set_state(self, state):
@@ -161,12 +176,43 @@ class Wrestler(Robot):
                 self.getup.run(self.log)  # blocks until the robot is back on its feet
                 self.last_time = self.getTime()  # odometry: the get-up motion is not walking
                 self.set_arms()
-                self.set_state('charge')
+                self.set_state('attack')
                 continue
             if steps % VISION_EVERY == 0:
                 self.decide(t)
             steps += 1
             self.apply_walk()
+
+    def features(self, t, target, pushing, mat_ahead):
+        """The situation in the categories the decision maker reads (see policy.py)."""
+        if target is None:
+            opponent = 'not seen'
+            lost = 'lost a moment ago' if t - self.last_seen < policy.LOST_TIME else 'lost for long'
+        else:
+            opponent = 'left' if target.x < -0.33 else 'right' if target.x > 0.33 else 'ahead'
+            lost = 'in view'
+        if mat_ahead < EDGE_STOP_PUSHING:
+            mat = 'edge at feet'
+        elif mat_ahead < EDGE_STOP:
+            mat = 'edge near'
+        else:
+            mat = 'edge far'
+        limit = policy.RETREAT_TIME if self.state == 'retreat' else policy.CENTER_TIME
+        doing = self.state if self.state in policy.ACTIONS else 'attack'
+        return policy.Features(
+            opponent=opponent, touching=pushing, mat=mat,
+            edge_ahead=self.near_border(PUSH_LOOKAHEAD), room_behind=not self.near_border(-0.3),
+            centre_ahead=abs(self.bearing_to(0.0, 0.0)) <= 0.5, lost=lost,
+            doing=doing, time='short' if self.in_state_for() < limit else 'long')
+
+    def safe(self, action, f):
+        """Code has the last word on the ring edge: never walk forwards onto it, never back off the ring."""
+        at_edge = f.mat == 'edge at feet' or (f.mat == 'edge near' and not f.touching)
+        if action in ('attack', 'search', 'patrol') and at_edge:
+            return 'retreat' if f.room_behind else 'center'
+        if action == 'retreat' and not f.room_behind:
+            return 'center'
+        return action
 
     def decide(self, t):
         top_img = self.top.get_image()
@@ -182,56 +228,39 @@ class Wrestler(Robot):
             self.last_side = 1.0 if target.x < 0 else -1.0
         pushing = (seen_low is not None and seen_low.area > 0.02) or sonar < CLOSE_SONAR
 
+        f = self.features(t, target, pushing, mat_ahead)
+        if self.brain:
+            choice, probs = self.brain.decide(f)
+        else:
+            choice, probs = policy.rule_policy(f), None
+        action = self.safe(choice, f)
+        self.decisions += 1
+        if action != choice:
+            self.overrides += 1
+            self.log(f'safety override: {choice} -> {action}')
+
         if DEBUG and t - self.last_print >= 0.5:
             self.last_print = t
-            print(f'[bulldozer] t={t:5.1f} state={self.state:8s} mat={mat_ahead:.2f} sonar={sonar:.2f} '
-                  f'top={None if seen is None else round(seen.x, 2)} '
-                  f'low={None if seen_low is None else round(seen_low.x, 2)} push={pushing} '
-                  f'pose=({self.x:+.2f},{self.y:+.2f},{math.degrees(self.yaw):+.0f})', flush=True)
+            p = '' if probs is None else ' p(' + ' '.join(f'{a[:3]}={v:.2f}' for a, v in probs.items()) + ')'
+            print(f'[bulldozer] t={t:5.1f} {action:7s}{p} | {policy.render(f)[34:-11]} | '
+                  f'pose=({self.x:+.2f},{self.y:+.2f},{math.degrees(self.yaw):+.0f}) '
+                  f'model calls={self.brain.calls if self.brain else 0} overrides={self.overrides}', flush=True)
 
-        # 1. the edge of the ring wins over everything else
-        if self.state == 'retreat':
-            if self.in_state_for() < RETREAT_TIME and not self.near_border(-0.3):
-                self.walk(backwards=True)
-                return
-            self.set_state('recentre')
-        edge = mat_ahead < (EDGE_STOP_PUSHING if pushing else EDGE_STOP)
-        if edge or (pushing and self.near_border(PUSH_LOOKAHEAD)):
-            if self.near_border(-0.3):
-                # no room to back off (odometry): turn towards the centre instead
-                self.set_state('recentre')
-                self.walk(self.bearing_to(0.0, 0.0))
-                return
-            self.set_state('retreat')
+        self.set_state(action)
+        if action == 'attack':
+            self.walk(-target.x * HALF_FOV if target is not None else 0.0)
+        elif action == 'retreat':
             self.walk(backwards=True)
-            return
-
-        # 2. after backing off, face the centre of the ring before hunting again,
-        #    unless the opponent is still in front of us: then push again
-        if self.state == 'recentre' and target is None:
-            bearing = self.bearing_to(0.0, 0.0)
-            if abs(bearing) > 0.5 and self.in_state_for() < 6.0:
-                self.walk(bearing)
-                return
-            self.set_state('charge')
-
-        # 3. hunt the opponent
-        if target is not None:
-            self.set_state('charge')
-            self.walk(-target.x * HALF_FOV)
-            return
-
-        # 4. opponent not visible: look around, then patrol for coverage
-        if t - self.last_seen < LOST_BEFORE_PATROL:
-            self.set_state('search')
+        elif action == 'center':
+            self.walk(self.bearing_to(0.0, 0.0))
+        elif action == 'search':
             self.walk(self.last_side * 1.0)  # turn in place towards where it was last seen
-            return
-        self.set_state('patrol')
-        px, py = PATROL_POINTS[self.patrol_index]
-        if math.hypot(px - self.x, py - self.y) < 0.2:
-            self.patrol_index = (self.patrol_index + 1) % len(PATROL_POINTS)
+        else:  # patrol: walk a square around the ring for coverage
             px, py = PATROL_POINTS[self.patrol_index]
-        self.walk(self.bearing_to(px, py))
+            if math.hypot(px - self.x, py - self.y) < 0.2:
+                self.patrol_index = (self.patrol_index + 1) % len(PATROL_POINTS)
+                px, py = PATROL_POINTS[self.patrol_index]
+            self.walk(self.bearing_to(px, py))
 
 
 wrestler = Wrestler()
