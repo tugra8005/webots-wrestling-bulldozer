@@ -21,9 +21,10 @@ We are a group of three with four projects in this class, and we divided the wor
 | Member | Projects |
 |---|---|
 | Alparslan Tuğra Şahin | This wrestling robot, and MazePilot, a maze-solving drone |
-| Abdülbaki Bayır and Seyyid Abdulbaki Bozkurt | An LED that blinks when a number is said out loud, and an NDN mesh network |
+| Abdülbaki Bayır and Seyyid Abdulbaki Bozkurt | Two embedded hardware projects: an LED that blinks when a number is said out loud, and an NDN mesh network |
 
-This repository holds one of the four projects, so its commits come from the member who did it.
+The two embedded projects still have to be built by hand, so they have no repositories yet.
+This repository holds one of the four projects, and its commits come from the member who did it.
 
 ## The decision maker: a fine-tuned language model
 
