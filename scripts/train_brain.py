@@ -1,10 +1,14 @@
 """Fine-tune TinyStories-8M into the wrestler's decision model.
 
-    .venv/bin/python scripts/train_brain.py                # holdout run: train on 80 %, score the other 20 %
-    .venv/bin/python scripts/train_brain.py --final        # train on every prompt, save to checkpoints/brain-wrestling
+    .venv/bin/python scripts/train_brain.py                              # from the base model
+    .venv/bin/python scripts/train_brain.py --base checkpoints/brain-v0.2  # continue from an earlier model
 
-Data: every possible situation (policy.all_features, 2400 prompts), labelled by the
-hand-written rule (policy.rule_policy). Loss: cross-entropy over the five action-token logits.
+Data: the situations the robot can describe (policy.all_features), labelled by the rule corrected with
+what worked in recorded games (policy.learned_policy with results/lessons.json). One situation in five is
+never trained on; the score on those shows how well the model generalises. The saved
+model is the one that was tested. Loss: cross-entropy over the action-token logits.
+
+Writes the model to checkpoints/brain-wrestling and the scores to results/brain_eval.json.
 """
 
 import argparse
@@ -16,13 +20,13 @@ import time
 from collections import Counter
 from pathlib import Path
 
-import torch
+import torch  # noqa: E402
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'controllers' / 'participant'))
 from brain import DEFAULT_CKPT, Brain  # noqa: E402
-from policy import ACTIONS, all_features, render, rule_policy  # noqa: E402
+from policy import ACTIONS, all_features, learned_policy, render, rule_policy  # noqa: E402
 
 BASE_MODEL = 'roneneldan/TinyStories-8M'
 
@@ -63,8 +67,13 @@ def check_numpy_brain(model, tok, ids, path):
     return same == len(feats), worst
 
 
-def dataset():
-    return [(render(f), ACTIONS.index(rule_policy(f))) for f in all_features()]
+def dataset(lessons):
+    """(prompt, teacher's action, whether the games changed the rule here) for every situation."""
+    rows = []
+    for f in all_features():
+        action = learned_policy(f, lessons)
+        rows.append((render(f), ACTIONS.index(action), action != rule_policy(f)))
+    return rows
 
 
 @torch.no_grad()
@@ -73,9 +82,9 @@ def accuracy(model, tok, ids, data, bs=128):
     correct = 0
     for i in range(0, len(data), bs):
         chunk = data[i:i + bs]
-        enc = tok([p for p, _ in chunk], return_tensors='pt', padding=True)
+        enc = tok([p for p, _, _ in chunk], return_tensors='pt', padding=True)
         pred = action_logits(model, enc, ids).argmax(-1)
-        correct += sum(int(p == y) for p, (_, y) in zip(pred.tolist(), chunk))
+        correct += sum(int(p == y) for p, (_, y, _) in zip(pred.tolist(), chunk))
     return correct / len(data)
 
 
@@ -90,8 +99,8 @@ def train(model, tok, ids, data, epochs, bs, lr):
         losses = []
         for i in range(0, len(data), bs):
             chunk = data[i:i + bs]
-            enc = tok([p for p, _ in chunk], return_tensors='pt', padding=True)
-            y = torch.tensor([label for _, label in chunk])
+            enc = tok([p for p, _, _ in chunk], return_tensors='pt', padding=True)
+            y = torch.tensor([label for _, label, _ in chunk])
             loss = torch.nn.functional.cross_entropy(action_logits(model, enc, ids), y)
             opt.zero_grad()
             loss.backward()
@@ -103,51 +112,57 @@ def train(model, tok, ids, data, epochs, bs, lr):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--final', action='store_true', help='train on every prompt and save the model')
-    ap.add_argument('--epochs', type=int, default=15)
+    ap.add_argument('--base', default=BASE_MODEL, help='model to start from: a Hugging Face name or a folder')
+    ap.add_argument('--epochs', type=int, default=14)
+    ap.add_argument('--repeat', type=int, default=5, help='show situations where games changed the rule this often')
     ap.add_argument('--bs', type=int, default=32)
     ap.add_argument('--lr', type=float, default=5e-4)
+    ap.add_argument('--lessons', default=str(ROOT / 'results' / 'lessons.json'))
     ap.add_argument('--out', default=str(DEFAULT_CKPT))
     args = ap.parse_args()
 
     torch.manual_seed(0)
-    tok = AutoTokenizer.from_pretrained(BASE_MODEL)
+    tok = AutoTokenizer.from_pretrained(args.base)
     tok.pad_token = tok.eos_token
-    model = AutoModelForCausalLM.from_pretrained(BASE_MODEL)
+    model = AutoModelForCausalLM.from_pretrained(args.base)
     ids = action_ids(tok)
 
-    data = dataset()
-    print(f'{len(data)} prompts; labels {dict(Counter(ACTIONS[y] for _, y in data))}')
+    data = dataset(json.loads(Path(args.lessons).read_text())['lessons'])
+    changed = sum(row[2] for row in data)
+    print(f'{len(data)} prompts, {changed} where games changed the rule; labels '
+          f'{dict(Counter(ACTIONS[y] for _, y, _ in data))}')
     print('example:', data[0][0], '->', ACTIONS[data[0][1]])
     random.Random(1).shuffle(data)
-    if args.final:
-        train_set, test_set = list(data), data
-    else:
-        cut = int(len(data) * 0.8)
-        train_set, test_set = data[:cut], data[cut:]
+    cut = int(len(data) * 0.8)
+    train_set, test_set = data[:cut], data[cut:]
+    test_changed = [row for row in test_set if row[2]]
 
     before = accuracy(model, tok, ids, test_set)
-    print(f'untrained TinyStories-8M: {before:.3f} agreement with the rule on {len(test_set)} prompts')
+    print(f'before training: {before:.3f} agreement with the teacher on {len(test_set)} held-out prompts')
     start = time.time()
-    train(model, tok, ids, train_set, args.epochs, args.bs, args.lr)
+    # few situations differ from the rule; shown once each, the model learned the rule and missed them
+    shown = train_set + [row for row in train_set if row[2]] * (args.repeat - 1)
+    train(model, tok, ids, shown, args.epochs, args.bs, args.lr)
+    seconds = round(time.time() - start)
     after = accuracy(model, tok, ids, test_set)
-    label = 'all prompts' if args.final else 'held-out prompts (never trained on)'
-    print(f'fine-tuned: {after:.4f} agreement with the rule on {len(test_set)} {label} '
-          f'[{time.time() - start:.0f} s training]')
+    after_changed = accuracy(model, tok, ids, test_changed) if test_changed else None
+    print(f'fine-tuned: {after:.4f} on the held-out prompts (never trained on) [{seconds} s training]')
+    if test_changed:
+        print(f'            {after_changed:.4f} on the {len(test_changed)} of them where games changed the rule')
 
-    info = {'base_model': BASE_MODEL, 'final': args.final, 'train_prompts': len(train_set),
-            'test_prompts': len(test_set), 'epochs': args.epochs, 'batch_size': args.bs, 'lr': args.lr,
-            'accuracy_before': before, 'accuracy_after': after, 'seconds': round(time.time() - start)}
-    if args.final:
-        out = Path(args.out)
-        model.save_pretrained(out)
-        tok.save_pretrained(out)
-        print('saved', out)
-        info['numpy_matches_torch'], info['numpy_max_logit_diff'] = check_numpy_brain(model, tok, ids, out)
-        (out / 'train_info.json').write_text(json.dumps(info, indent=1) + '\n')
-    else:
-        (ROOT / 'runs').mkdir(exist_ok=True)
-        (ROOT / 'runs' / 'brain_holdout.json').write_text(json.dumps(info, indent=1) + '\n')
+    out = Path(args.out)
+    model.save_pretrained(out)
+    tok.save_pretrained(out)
+    same, worst = check_numpy_brain(model, tok, ids, out)
+    info = {'base_model': str(args.base), 'prompts': len(data), 'prompts_changed_by_games': changed,
+            'train_prompts': len(train_set), 'held_out_prompts': len(test_set), 'epochs': args.epochs, 'repeat_changed': args.repeat,
+            'batch_size': args.bs, 'lr': args.lr, 'held_out_accuracy_before': round(before, 4),
+            'held_out_accuracy_after': round(after, 4), 'held_out_changed_prompts': len(test_changed),
+            'held_out_changed_accuracy': after_changed and round(after_changed, 4),
+            'train_seconds': seconds, 'numpy_matches_torch': same, 'numpy_max_logit_diff': worst}
+    for path in (out / 'train_info.json', ROOT / 'results' / 'brain_eval.json'):
+        path.write_text(json.dumps(info, indent=1) + '\n')
+    print('saved', out)
 
 
 if __name__ == '__main__':
