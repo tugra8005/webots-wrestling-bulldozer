@@ -15,15 +15,17 @@ import argparse
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-WEBOTS = ROOT / '.webots' / 'webots' / 'webots'
-REF = Path(os.environ.get('WRESTLING_REF', ROOT / '.refs'))  # example controllers, cloned by scripts/get_refs.sh
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from webots_bench import MIRROR, ROOT, WEBOTS, use_mirror  # noqa: E402
+
+REF = Path(os.environ.get('WRESTLING_REF', ROOT / '.refs'))  # example controllers, cloned as described in README.md
 
 OPPONENTS = {
     'self': ROOT / 'controllers' / 'participant' / 'participant.py',
@@ -43,6 +45,16 @@ TRACE_PATCH = '''
                     self.coverage[0], self.coverage[1], self.ko_count[0], self.ko_count[1]), flush=True)
 '''
 
+INTERESTING = re.compile(r'wins|KO|Error|Traceback|error|bulldozer|movie')
+VERDICTS = {1: 'RED (participant) wins', 0: 'BLUE (opponent) wins', None: 'no result'}
+
+# the true head positions ten times a second, for learning from games (scripts/learn_from_games.py)
+TRUTH_PATCH = '''
+            if os.environ.get('MATCH_TRUTH') and time % 100 == 0:
+                with open(os.environ['MATCH_TRUTH'], 'a') as truth:
+                    heads = [[round(v, 3) for v in self.robot[i].getPosition()] for i in range(2)]
+                    truth.write('%.1f %s\\n' % (time / 1000, ' '.join(str(v) for head in heads for v in head)))
+'''
 
 MOVIE_START = '''        if os.environ.get('MATCH_MOVIE'):
             self.movieStartRecording(os.environ['MATCH_MOVIE'], 1280, 720, 0, 90, 1, False)
@@ -63,7 +75,7 @@ def resolve(spec):
 
 
 def prepare(red, blue, workdir):
-    shutil.copytree(ROOT, workdir, ignore=shutil.ignore_patterns('.webots', '.venv', '.git', '.refs', 'runs'))
+    shutil.copytree(ROOT, workdir, ignore=shutil.ignore_patterns('.webots', '.venv', '.git', '.refs', 'runs', '__pycache__'))
     controllers = workdir / 'controllers'
     shutil.copy(red, controllers / 'participant' / 'participant.py')
     # a participant.py used as the opponent must be named after its folder
@@ -75,16 +87,13 @@ def prepare(red, blue, workdir):
             else:
                 shutil.copy(item, dest)
     shutil.copy(blue, controllers / 'opponent' / 'opponent.py')
-    mirror = ROOT / '.webots' / 'assets'
-    if not mirror.is_dir():
+    if not MIRROR.is_dir():
         sys.exit('asset mirror missing: run scripts/fetch_assets.py first')
-    for f in list((workdir / 'worlds').glob('*.wbt')) + list((workdir / 'protos').glob('*.proto')):
-        f.write_text(re.sub(r'https://raw\.githubusercontent\.com/cyberbotics/webots/R2023[ab]/', f'{mirror}/',
-                            f.read_text()))
+    use_mirror(workdir)
     referee = controllers / 'referee' / 'referee.py'
     text = referee.read_text()
     anchor = '            box = [0] * 3\n'
-    text = text.replace(anchor, TRACE_PATCH.lstrip('\n') + anchor, 1)
+    text = text.replace(anchor, TRACE_PATCH.lstrip('\n') + TRUTH_PATCH.lstrip('\n') + anchor, 1)
     anchor = "        coverage_labels = [''] * 2\n"
     text = text.replace(anchor, MOVIE_START + anchor, 1)
     anchor = '            self.animationStopRecording()'
@@ -92,63 +101,98 @@ def prepare(red, blue, workdir):
     referee.write_text(text)
 
 
-def run(red, blue, trace=False, timeout=400, seconds=None, movie=None, live=False):
+class View:
+    """How a match is shown (strategy pattern). The base class shows nothing and runs as fast as it can."""
+    timeout = 1800   # s of real time
+    options = ['--mode=fast', '--no-rendering', '--minimize']
+    screen = ['xvfb-run', '-a', '-s', '-screen 0 1920x1080x24']
+
+    def command(self, world):
+        return [*self.screen, str(WEBOTS), '--batch', *self.options, '--stdout', '--stderr', str(world)]
+
+    def environment(self):
+        return {}
+
+    def finished(self, proc):
+        """Called when the result is known, before Webots is stopped."""
+
+
+class Movie(View):
+    timeout = 7200
+    options = ['--mode=fast']   # the movie needs the 3D view
+
+    def __init__(self, path):
+        self.path = Path(path).resolve()
+
+    def environment(self):
+        return {'MATCH_MOVIE': str(self.path)}
+
+
+class Live(View):
+    """A Webots window on this desktop, in real time; it stays open on the result until closed."""
+    timeout = float('inf')
+    options = ['--mode=realtime']
+    screen = []
+
+    def environment(self):
+        return {'QT_QPA_PLATFORM': 'xcb'}
+
+    def finished(self, proc):
+        print('Game over. Close the Webots window to finish.', flush=True)
+        for _ in proc.stdout:   # keep reading: a full pipe would freeze the window
+            pass
+
+
+def stop(proc):
+    """Kill Webots and its controllers. They may be gone already, e.g. when the live window was closed."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    proc.wait()
+
+
+def follow(proc, lines, trace, seconds, deadline):
+    """Print the interesting output until the game ends. Returns 1 if red won, 0 if blue won, None without result."""
+    for line in proc.stdout:
+        line = line.rstrip()
+        lines.append(line)
+        if 'TRACE' in line:
+            if trace:
+                print(line.split('TRACE ', 1)[1])
+            if seconds is not None and int(re.search(r't=\s*(\d+)', line).group(1)) >= seconds:
+                return None
+        elif 'Fontconfig' not in line and (trace or INTERESTING.search(line)):
+            print(line)
+        result = re.search(r'performance:(\d)', line)
+        if result:
+            return int(result.group(1))
+        if time.time() > deadline:
+            print('TIMEOUT')
+            return None
+    return None
+
+
+def run(red, blue, view, trace=False, seconds=None):
+    """Play one match and return 1 if red won, 0 if blue won, None without result."""
+    start, lines = time.time(), []
     with tempfile.TemporaryDirectory(prefix='wrestling-') as tmp:
         workdir = Path(tmp) / 'project'
         prepare(red, blue, workdir)
-        env = dict(os.environ)
-        env['PATH'] = f"{ROOT / '.venv' / 'bin'}:{env['PATH']}"
-        env['CI'] = '1'
+        env = {**os.environ, 'CI': '1', 'PATH': f"{ROOT / '.venv' / 'bin'}:{os.environ['PATH']}", **view.environment()}
         env.pop('WAYLAND_DISPLAY', None)
-        view = ['--no-rendering', '--minimize']
-        if movie:
-            env['MATCH_MOVIE'] = str(Path(movie).resolve())
-            view = []  # the movie needs the 3D view
-            timeout = 1800
-        cmd = ['xvfb-run', '-a', '-s', '-screen 0 1920x1080x24', str(WEBOTS), '--batch', '--mode=fast',
-               *view, '--stdout', '--stderr', str(workdir / 'worlds' / 'wrestling.wbt')]
-        if live:
-            # a Webots window on this desktop, in real time; it stays open on the result until closed
-            env['QT_QPA_PLATFORM'] = 'xcb'
-            cmd = [str(WEBOTS), '--batch', '--mode=realtime', '--stdout', '--stderr',
-                   str(workdir / 'worlds' / 'wrestling.wbt')]
-            timeout = float('inf')
-        start = time.time()
-        proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                start_new_session=True)
-        result, lines = None, []
-        assert proc.stdout is not None
+        proc = subprocess.Popen(view.command(workdir / 'worlds' / 'wrestling.wbt'), env=env, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, start_new_session=True)
         try:
-            for line in proc.stdout:
-                line = line.rstrip()
-                lines.append(line)
-                if 'TRACE' in line:
-                    if trace:
-                        print(line.split('TRACE ', 1)[1])
-                    if seconds is not None and int(re.search(r't=\s*(\d+)', line).group(1)) >= seconds:
-                        break
-                elif 'Fontconfig' in line:
-                    continue
-                elif re.search(r'wins|KO|Error|Traceback|error|bulldozer|movie', line) or trace:
-                    print(line)
-                m = re.search(r'performance:(\d)', line)
-                if m:
-                    result = int(m.group(1))
-                    if live:
-                        print('Game over. Close the Webots window to finish.', flush=True)
-                        proc.wait()
-                    break
-                if time.time() - start > timeout:
-                    print('TIMEOUT')
-                    break
+            result = follow(proc, lines, trace, seconds, start + view.timeout)
+            if result is not None:
+                view.finished(proc)
         finally:
-            os.killpg(proc.pid, 9)
-            proc.wait()
-        if result is None:
-            print('\n'.join(lines[-40:]))
-        print(f'RESULT: {"RED (participant) wins" if result == 1 else "BLUE (opponent) wins" if result == 0 else "no result"}'
-              f'  [{time.time() - start:.0f} s wall]')
-        return result
+            stop(proc)
+    if result is None:
+        print('\n'.join(lines[-40:]))
+    print(f'RESULT: {VERDICTS[result]}  [{time.time() - start:.0f} s wall]')
+    return result
 
 
 if __name__ == '__main__':
@@ -160,4 +204,5 @@ if __name__ == '__main__':
     parser.add_argument('--movie', help='record the match to this .mp4 file (slower: renders the 3D view)')
     parser.add_argument('--live', action='store_true', help='open the Webots window and play in real time')
     args = parser.parse_args()
-    run(resolve(args.red), resolve(args.blue), args.trace, seconds=args.seconds, movie=args.movie, live=args.live)
+    chosen = Live() if args.live else Movie(args.movie) if args.movie else View()
+    run(resolve(args.red), resolve(args.blue), chosen, args.trace, args.seconds)

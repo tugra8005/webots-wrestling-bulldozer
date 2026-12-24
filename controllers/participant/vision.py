@@ -11,14 +11,18 @@ HUE_RANGES = {
 }
 MIN_SATURATION = 110
 MIN_VALUE = 50
-MIN_BLOB_AREA = 12  # pixels in a 160x120 image
+DOWN_ROW, DOWN_AREA = 0.6, 0.03   # upper camera: a small blob that starts below this row is a fallen robot
+# fraction of the image. The opponent covers 0.015 or more from across the ring, and about 0.005 when only a
+# part of it shows. The concert hall behind the ring has specks of the same colours, up to 0.004.
+MIN_BLOB_AREA = 0.0045
 
 
 class Sighting:
     """Where the opponent is in one camera image."""
 
-    def __init__(self, x, bottom, area):
+    def __init__(self, x, top, bottom, area):
         self.x = x            # horizontal position, -1 (left edge) .. 1 (right edge)
+        self.top = top        # highest row of the blob, 0 (top) .. 1 (bottom of the image)
         self.bottom = bottom  # lowest row of the blob, 0 (top) .. 1 (bottom of the image)
         self.area = area      # blob area as a fraction of the image
 
@@ -42,12 +46,24 @@ def find_opponent(img, colour, ignore_bottom_rows=0):
     if n <= 1:
         return None
     best = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
-    x, y, w, h, area = stats[best]
-    if area < MIN_BLOB_AREA:
-        return None
+    x, y, w, h, area = (int(v) for v in stats[best])
     height, width = mask.shape
+    if area < MIN_BLOB_AREA * width * height:
+        return None
     centre = (x + w / 2) * 2 / width - 1
-    return Sighting(centre, (y + h) / height, area / (width * height))
+    return Sighting(centre, y / height, (y + h) / height, area / (width * height))
+
+
+def looks_down(top_view, bottom_view):
+    """True if the opponent lies on the floor, False if it stands, None if it is not in view.
+
+    A standing robot shows in the upper camera, at any distance. A fallen one shows only in the lower
+    camera, or small and low in the upper one. In test games this was right for 94 % of the sightings of
+    a fallen opponent and 94 % of those of a standing one.
+    """
+    if top_view is not None:
+        return top_view.top > DOWN_ROW and top_view.area < DOWN_AREA
+    return None if bottom_view is None else True
 
 
 def outside_mask(img):

@@ -2,12 +2,11 @@
 
 TinyStories-8M (roneneldan/TinyStories-8M, a GPT-Neo model with 19.7M parameters) fine-tuned
 on this robot's situations by scripts/train_brain.py. One forward pass over the prompt from
-policy.render(); the logits of the five action tokens at the last position become a probability
+policy.render(); the logits of the six action tokens at the last position become a probability
 distribution over policy.ACTIONS. No text is generated, so the answer is always a valid action.
 
 The forward pass is written in NumPy, so the controller needs neither PyTorch nor transformers:
-importing those took about 5 s, during which the robot stood still (the world does not wait for
-the controller). The weights are the fine-tuned checkpoint itself; scripts/train_brain.py checks
+it starts at once, which matters because the world does not wait for the controller. The weights are the fine-tuned checkpoint itself; scripts/train_brain.py checks
 that this forward pass and the PyTorch model give the same answers on every prompt.
 
 The prompts are discrete (policy.all_features), so each answer is cached the first time a
