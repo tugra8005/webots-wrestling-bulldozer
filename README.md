@@ -9,10 +9,21 @@ This repository is a course demo, built from the official template. It is **not*
 webots.cloud leaderboard: the template's GitHub workflows, which send every push to the competition
 for evaluation, were removed.
 
-**In this README:** [the decision maker](#the-decision-maker-a-fine-tuned-language-model) ·
+**In this README:** [team](#team) · [the decision maker](#the-decision-maker-a-fine-tuned-language-model) ·
 [the decision model experiment](#the-decision-model-experiment) · [what the robot does](#what-the-robot-does) ·
 [engineering improvements](#engineering-improvements) · [results](#results) ·
 [running it](#running-it-locally) · [files](#files)
+
+## Team
+
+We are a group of three with four projects in this class, and we divided the work by project:
+
+| Member | Projects |
+|---|---|
+| Alparslan Tuğra Şahin | This wrestling robot, and MazePilot, a maze-solving drone |
+| Abdülbaki Bayır and Seyyid Abdulbaki Bozkurt | An LED that blinks when a number is said out loud, and an NDN mesh network |
+
+This repository holds one of the four projects, so its commits come from the member who did it.
 
 ## The decision maker: a fine-tuned language model
 
