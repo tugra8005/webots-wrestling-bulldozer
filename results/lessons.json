@@ -1,0 +1,607 @@
+{
+ "games": 100,
+ "turns": 2758,
+ "horizon_seconds": 8.0,
+ "lessons": {
+  "down|not seen|apart|mat": {
+   "search": "attack"
+  },
+  "standing|not seen|apart|edge": {
+   "center": "retreat"
+  },
+  "standing|not seen|apart|mat": {
+   "attack": "patrol",
+   "retreat": "patrol"
+  }
+ },
+ "values_n_mean_error": {
+  "down|ahead|apart|edge": {
+   "attack": [
+    5,
+    1.0,
+    0.362
+   ],
+   "retreat": [
+    11,
+    0.389,
+    0.244
+   ],
+   "wait": [
+    1,
+    -0.762,
+    0.81
+   ]
+  },
+  "down|ahead|apart|mat": {
+   "attack": [
+    57,
+    0.402,
+    0.073
+   ],
+   "center": [
+    6,
+    0.577,
+    0.225
+   ],
+   "patrol": [
+    3,
+    1.0,
+    0.318
+   ],
+   "retreat": [
+    20,
+    0.615,
+    0.123
+   ],
+   "search": [
+    10,
+    0.641,
+    0.174
+   ],
+   "wait": [
+    5,
+    0.097,
+    0.246
+   ]
+  },
+  "down|ahead|touching|edge": {
+   "attack": [
+    5,
+    0.505,
+    0.325
+   ],
+   "center": [
+    3,
+    0.042,
+    0.419
+   ],
+   "patrol": [
+    1,
+    -0.725,
+    0.726
+   ],
+   "retreat": [
+    19,
+    0.218,
+    0.167
+   ],
+   "search": [
+    1,
+    1.0,
+    0.726
+   ],
+   "wait": [
+    1,
+    -0.725,
+    0.726
+   ]
+  },
+  "down|ahead|touching|mat": {
+   "attack": [
+    74,
+    0.291,
+    0.076
+   ],
+   "center": [
+    6,
+    0.435,
+    0.265
+   ],
+   "patrol": [
+    5,
+    0.4,
+    0.291
+   ],
+   "retreat": [
+    23,
+    0.319,
+    0.136
+   ],
+   "search": [
+    10,
+    0.153,
+    0.206
+   ],
+   "wait": [
+    8,
+    0.147,
+    0.23
+   ]
+  },
+  "down|not seen|apart|edge": {
+   "retreat": [
+    8,
+    0.102,
+    0.248
+   ],
+   "search": [
+    4,
+    0.247,
+    0.351
+   ],
+   "wait": [
+    1,
+    0.0,
+    0.703
+   ]
+  },
+  "down|not seen|apart|mat": {
+   "attack": [
+    12,
+    0.575,
+    0.159
+   ],
+   "center": [
+    25,
+    0.406,
+    0.11
+   ],
+   "patrol": [
+    9,
+    0.257,
+    0.183
+   ],
+   "retreat": [
+    30,
+    0.322,
+    0.1
+   ],
+   "search": [
+    66,
+    0.235,
+    0.068
+   ],
+   "wait": [
+    8,
+    0.447,
+    0.195
+   ]
+  },
+  "down|not seen|touching|edge": {
+   "retreat": [
+    3,
+    -0.154,
+    0.49
+   ]
+  },
+  "down|not seen|touching|mat": {
+   "attack": [
+    1,
+    -0.5,
+    0.598
+   ],
+   "center": [
+    4,
+    0.459,
+    0.299
+   ],
+   "patrol": [
+    2,
+    -0.263,
+    0.423
+   ],
+   "retreat": [
+    6,
+    -0.379,
+    0.244
+   ],
+   "search": [
+    5,
+    -0.208,
+    0.267
+   ]
+  },
+  "down|side|apart|edge": {
+   "attack": [
+    2,
+    0.5,
+    0.382
+   ],
+   "center": [
+    2,
+    0.95,
+    0.382
+   ],
+   "retreat": [
+    13,
+    0.707,
+    0.15
+   ],
+   "wait": [
+    2,
+    1.0,
+    0.382
+   ]
+  },
+  "down|side|apart|mat": {
+   "attack": [
+    78,
+    0.339,
+    0.062
+   ],
+   "center": [
+    7,
+    0.391,
+    0.206
+   ],
+   "patrol": [
+    14,
+    0.391,
+    0.146
+   ],
+   "retreat": [
+    31,
+    0.354,
+    0.098
+   ],
+   "search": [
+    8,
+    0.209,
+    0.193
+   ],
+   "wait": [
+    10,
+    0.489,
+    0.173
+   ]
+  },
+  "down|side|touching|edge": {
+   "attack": [
+    9,
+    0.428,
+    0.222
+   ],
+   "center": [
+    1,
+    -0.312,
+    0.667
+   ],
+   "retreat": [
+    16,
+    0.182,
+    0.167
+   ],
+   "wait": [
+    3,
+    0.638,
+    0.385
+   ]
+  },
+  "down|side|touching|mat": {
+   "attack": [
+    101,
+    0.039,
+    0.068
+   ],
+   "center": [
+    10,
+    -0.098,
+    0.215
+   ],
+   "patrol": [
+    6,
+    0.429,
+    0.278
+   ],
+   "retreat": [
+    36,
+    0.255,
+    0.114
+   ],
+   "search": [
+    11,
+    -0.133,
+    0.205
+   ],
+   "wait": [
+    8,
+    0.33,
+    0.241
+   ]
+  },
+  "standing|ahead|apart|edge": {
+   "retreat": [
+    3,
+    -0.333,
+    0.667
+   ],
+   "search": [
+    1,
+    1.0,
+    1.155
+   ]
+  },
+  "standing|ahead|apart|mat": {
+   "attack": [
+    426,
+    0.011,
+    0.015
+   ],
+   "center": [
+    57,
+    0.009,
+    0.042
+   ],
+   "patrol": [
+    36,
+    0.063,
+    0.053
+   ],
+   "retreat": [
+    32,
+    0.017,
+    0.057
+   ],
+   "search": [
+    37,
+    -0.034,
+    0.053
+   ],
+   "wait": [
+    36,
+    -0.012,
+    0.053
+   ]
+  },
+  "standing|ahead|touching|edge": {
+   "retreat": [
+    4,
+    0.559,
+    0.249
+   ]
+  },
+  "standing|ahead|touching|mat": {
+   "attack": [
+    90,
+    0.007,
+    0.055
+   ],
+   "center": [
+    6,
+    0.331,
+    0.212
+   ],
+   "patrol": [
+    10,
+    -0.174,
+    0.164
+   ],
+   "retreat": [
+    20,
+    0.071,
+    0.116
+   ],
+   "search": [
+    6,
+    0.079,
+    0.212
+   ],
+   "wait": [
+    7,
+    -0.077,
+    0.196
+   ]
+  },
+  "standing|not seen|apart|edge": {
+   "center": [
+    21,
+    -0.273,
+    0.179
+   ],
+   "patrol": [
+    1,
+    0.0,
+    0.821
+   ],
+   "retreat": [
+    88,
+    0.063,
+    0.087
+   ],
+   "search": [
+    2,
+    -0.444,
+    0.58
+   ],
+   "wait": [
+    5,
+    -0.145,
+    0.367
+   ]
+  },
+  "standing|not seen|apart|mat": {
+   "attack": [
+    34,
+    0.194,
+    0.099
+   ],
+   "center": [
+    79,
+    0.384,
+    0.065
+   ],
+   "patrol": [
+    315,
+    0.408,
+    0.033
+   ],
+   "retreat": [
+    131,
+    0.289,
+    0.051
+   ],
+   "search": [
+    88,
+    0.339,
+    0.062
+   ],
+   "wait": [
+    44,
+    0.271,
+    0.087
+   ]
+  },
+  "standing|not seen|touching|edge": {
+   "center": [
+    2,
+    -0.912,
+    0.455
+   ],
+   "patrol": [
+    1,
+    -1.0,
+    0.644
+   ],
+   "retreat": [
+    8,
+    -0.575,
+    0.228
+   ]
+  },
+  "standing|not seen|touching|mat": {
+   "attack": [
+    1,
+    -0.6,
+    0.622
+   ],
+   "center": [
+    1,
+    0.0,
+    0.622
+   ],
+   "patrol": [
+    10,
+    -0.068,
+    0.197
+   ],
+   "retreat": [
+    5,
+    -0.237,
+    0.278
+   ],
+   "search": [
+    1,
+    0.5,
+    0.622
+   ],
+   "wait": [
+    4,
+    0.034,
+    0.311
+   ]
+  },
+  "standing|side|apart|edge": {
+   "attack": [
+    1,
+    1.0,
+    0.937
+   ],
+   "retreat": [
+    1,
+    -0.325,
+    0.937
+   ]
+  },
+  "standing|side|apart|mat": {
+   "attack": [
+    92,
+    0.209,
+    0.051
+   ],
+   "center": [
+    11,
+    0.042,
+    0.147
+   ],
+   "patrol": [
+    9,
+    0.049,
+    0.162
+   ],
+   "retreat": [
+    17,
+    0.301,
+    0.118
+   ],
+   "search": [
+    12,
+    0.208,
+    0.141
+   ],
+   "wait": [
+    7,
+    0.104,
+    0.184
+   ]
+  },
+  "standing|side|touching|edge": {
+   "attack": [
+    5,
+    0.045,
+    0.224
+   ],
+   "retreat": [
+    3,
+    0.083,
+    0.29
+   ],
+   "search": [
+    3,
+    0.5,
+    0.29
+   ]
+  },
+  "standing|side|touching|mat": {
+   "attack": [
+    95,
+    -0.044,
+    0.051
+   ],
+   "center": [
+    6,
+    0.342,
+    0.202
+   ],
+   "patrol": [
+    11,
+    0.247,
+    0.149
+   ],
+   "retreat": [
+    22,
+    0.121,
+    0.105
+   ],
+   "search": [
+    12,
+    -0.058,
+    0.143
+   ],
+   "wait": [
+    13,
+    -0.061,
+    0.137
+   ]
+  }
+ }
+}

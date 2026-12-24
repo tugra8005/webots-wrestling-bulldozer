@@ -1,0 +1,18 @@
+{
+ "base_model": "checkpoints/brain-v0.2",
+ "prompts": 5760,
+ "prompts_changed_by_games": 247,
+ "train_prompts": 4608,
+ "held_out_prompts": 1152,
+ "epochs": 14,
+ "repeat_changed": 5,
+ "batch_size": 32,
+ "lr": 0.0005,
+ "held_out_accuracy_before": 0.6719,
+ "held_out_accuracy_after": 0.9965,
+ "held_out_changed_prompts": 45,
+ "held_out_changed_accuracy": 1.0,
+ "train_seconds": 1471,
+ "numpy_matches_torch": true,
+ "numpy_max_logit_diff": 2.09808349609375e-05
+}
